@@ -1,0 +1,146 @@
+MODULE Module1
+    VAR socketdev server_socket;
+    VAR socketdev client_socket;
+    VAR string receive_string;
+    
+    ! Variables para separar los datos
+    VAR num comma_pos_1;
+    VAR num comma_pos_2;
+    VAR num target_x;
+    VAR num target_y;
+    VAR num target_clase;
+    VAR bool ok_x;
+    VAR bool ok_y;
+    VAR bool ok_c;
+    
+    VAR robtarget pTarget;
+
+    CONST jointtarget Home:=[[0,0,0,0,0,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    
+    CONST robtarget p20:=[[572.70, 4.46, 772.00],[0.0236292,0.0453093,0.998693,0.000374401],[-1,0,0,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    
+    ! --- PUNTOS DE DROP ---
+    CONST robtarget Drop_Izquierda:=[[466.96, 450.00, 350.080],[0.0236292,0.0453093,0.998693,0.000374401],[-1,0,0,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    CONST robtarget Drop_Derecha:=[[466.96, -150.00, 350.080],[0.0236292,0.0453093,0.998693,0.000374401],[-1,0,0,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    
+    PROC main()
+        SetDO activar_gripper, 0;
+        MoveAbsJ Home\NoEOffs, v500, fine, smc_garra_1;
+
+        SocketCreate server_socket;
+        SocketBind server_socket, "127.0.0.1", 8000;
+        SocketListen server_socket;
+        SocketAccept server_socket, client_socket \Time:=WAIT_MAX;
+
+        WHILE TRUE DO
+            SocketReceive client_socket \Str:=receive_string \Time:=WAIT_MAX;
+            
+            ! Buscamos la primera y segunda coma
+            comma_pos_1 := StrFind(receive_string, 1, ",");
+            comma_pos_2 := StrFind(receive_string, comma_pos_1 + 1, ",");
+            
+            IF comma_pos_1 > 0 AND comma_pos_2 > 0 THEN
+                ok_x := StrToVal(StrPart(receive_string, 1, comma_pos_1 - 1), target_x);
+                ok_y := StrToVal(StrPart(receive_string, comma_pos_1 + 1, comma_pos_2 - comma_pos_1 - 1), target_y);
+                ok_c := StrToVal(StrPart(receive_string, comma_pos_2 + 1, StrLen(receive_string) - comma_pos_2), target_clase);
+                
+                IF ok_x AND ok_y AND ok_c THEN
+                    TPWrite "Ir a: X=" + NumToStr(target_x, 2) + " Y=" + NumToStr(target_y, 2) + " Clase=" + NumToStr(target_clase,0);
+                    
+                    ! ==========================================
+                    ! --- MAGIA DE LA SIMULACIÓN 3D ---
+                    ! ==========================================
+                    ! 1. Mandamos las coordenadas a las señales analógicas del VectorConverter
+                    SetAO AO_Cubo_X, target_x / 1000;
+                    SetAO AO_Cubo_Y, target_y / 1000;
+                    
+                    ! 2. Damos un pulso para que el Smart Component cree y mueva el cubo
+                    PulseDO \High \PLength:=0.2, mostrar_rubik;
+                    
+                    ! Esperamos medio segundo para que el cubo termine de aparecer antes de que el robot se mueva
+                    WaitTime 0.5; 
+                    ! ==========================================
+
+                    EjecutarSecuencia target_x, target_y, target_clase;
+                    SocketSend client_socket \Str:="OK";
+                ENDIF
+            ENDIF
+        ENDWHILE
+        
+        ERROR
+            IF ERRNO = ERR_SOCK_CLOSED THEN
+                SocketClose client_socket;
+                SocketClose server_socket;
+                RETRY;
+            ENDIF
+    ENDPROC
+
+    ! Procedimiento de movimiento
+    PROC EjecutarSecuencia(num x, num y, num clase)
+        VAR num z_segura := 350.08;
+        VAR num z_agarre := 200.08;
+
+        ! Copiamos p20 solo para mantener la rotación de los ejes
+        pTarget := p20;
+        
+        pTarget.trans.x := x;
+        pTarget.trans.y := y;
+        pTarget.trans.z := z_segura;
+
+        ConfJ \On;
+        ConfL \On;
+        
+        MoveAbsJ Home\NoEOffs, v500, fine, smc_garra_1;
+        MoveJ pTarget, v500, fine, smc_garra_1 \WObj:=wobj0;
+        
+        ConfL \Off;
+        
+        ! Preparamos la pinza (1 = Abierta / Lista para bajar)
+        SetDO activar_gripper, 1;
+        
+        pTarget.trans.z := z_agarre;
+        MoveL pTarget, v100, fine, smc_garra_1 \WObj:=wobj0;
+        
+        ! ==========================================
+        ! AGARRAR EL CUBO (0 = Cerrada / Attacher)
+        ! ==========================================
+        SetDO activar_gripper, 0;
+        WaitTime 0.5;
+        
+        pTarget.trans.z := z_segura;
+        MoveL pTarget, v200, fine, smc_garra_1 \WObj:=wobj0;
+        
+        ConfL \On;
+        
+        ! ==========================================
+        ! LÓGICA DE DROP (Mejorada para no chocar)
+        ! ==========================================
+        IF clase = 1 THEN
+            pTarget := Drop_Izquierda;
+        ELSE
+            pTarget := Drop_Derecha;
+        ENDIF
+        
+        ! 1. Nos movemos encima del punto de soltado a altura segura
+        pTarget.trans.z := z_segura;
+        MoveL pTarget, v400, fine, smc_garra_1 \WObj:=wobj0;
+        
+        ! 2. Bajamos a la misma altura de agarre (z_agarre)
+        pTarget.trans.z := z_agarre;
+        MoveL pTarget, v100, fine, smc_garra_1 \WObj:=wobj0;
+        
+        ! ==========================================
+        ! SOLTAR EL CUBO (1 = Abierta / Detacher)
+        ! ==========================================
+        SetDO activar_gripper, 1;
+        WaitTime 0.5;
+        
+        ! 3. Volvemos a subir a altura segura antes de ir a Home
+        pTarget.trans.z := z_segura;
+        MoveL pTarget, v200, fine, smc_garra_1 \WObj:=wobj0;
+        
+        MoveAbsJ Home\NoEOffs, v500, fine, smc_garra_1;
+        SetDO activar_gripper,0;    
+    ENDPROC
+
+ENDMODULE

@@ -1,0 +1,122 @@
+MODULE Module1
+    VAR socketdev server_socket;
+    VAR socketdev client_socket;
+    VAR string receive_string;
+    
+    ! Variables para separar los datos
+    VAR num comma_pos_1;
+    VAR num comma_pos_2;
+    VAR num target_x;
+    VAR num target_y;
+    VAR num target_clase;
+    VAR bool ok_x;
+    VAR bool ok_y;
+    VAR bool ok_c;
+    
+    VAR robtarget pTarget;
+
+    CONST jointtarget Home:=[[0,0,0,0,0,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    
+    
+    CONST robtarget p20:=[[572.70, 4.46, 772.00],[0.0236292,0.0453093,0.998693,0.000374401],[-1,0,0,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    
+    ! --- PUNTOS DE DROP ---
+    CONST robtarget Drop_Izquierda:=[[466.96, 450.00, 276.41],[0.0236292,0.0453093,0.998693,0.000374401],[-1,0,0,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    CONST robtarget Drop_Derecha:=[[466.96, -150.00, 276.41],[0.0236292,0.0453093,0.998693,0.000374401],[-1,0,0,0],[9E+09,9E+09,9E+09,9E+09,9E+09,9E+09]];
+    
+    PROC main()
+        SetDO Gripper, 0;
+        MoveAbsJ Home\NoEOffs, v500, fine, tool0;
+
+        SocketCreate server_socket;
+        SocketBind server_socket, "192.168.125.1", 8000;
+        SocketListen server_socket;
+        SocketAccept server_socket, client_socket \Time:=WAIT_MAX;
+
+        WHILE TRUE DO
+            SocketReceive client_socket \Str:=receive_string \Time:=WAIT_MAX;
+            
+            ! Buscamos la primera y segunda coma
+            comma_pos_1 := StrFind(receive_string, 1, ",");
+            comma_pos_2 := StrFind(receive_string, comma_pos_1 + 1, ",");
+            
+            IF comma_pos_1 > 0 AND comma_pos_2 > 0 THEN
+                ok_x := StrToVal(StrPart(receive_string, 1, comma_pos_1 - 1), target_x);
+                ok_y := StrToVal(StrPart(receive_string, comma_pos_1 + 1, comma_pos_2 - comma_pos_1 - 1), target_y);
+                ok_c := StrToVal(StrPart(receive_string, comma_pos_2 + 1, StrLen(receive_string) - comma_pos_2), target_clase);
+                
+                IF ok_x AND ok_y AND ok_c THEN
+                    TPWrite "Ir a: X=" + NumToStr(target_x, 2) + " Y=" + NumToStr(target_y, 2) + " Clase=" + NumToStr(target_clase,0);
+                    EjecutarSecuencia target_x, target_y, target_clase;
+                    SocketSend client_socket \Str:="OK";
+                ENDIF
+            ENDIF
+        ENDWHILE
+        
+        ERROR
+            IF ERRNO = ERR_SOCK_CLOSED THEN
+                SocketClose client_socket;
+                SocketClose server_socket;
+                RETRY;
+            ENDIF
+    ENDPROC
+
+    ! Procedimiento de movimiento limpio y directo
+    PROC EjecutarSecuencia(num x, num y, num clase)
+        VAR num z_segura := 350.08;
+        VAR num z_agarre := 240.08;
+
+        ! Copiamos p20 solo para mantener la rotación de los ejes
+        pTarget := p20;
+        
+        ! ASIGNACIÓN ABSOLUTA: Usamos directamente las coordenadas que envía Python
+        pTarget.trans.x := x;
+        pTarget.trans.y := y;
+        pTarget.trans.z := z_segura;
+
+        ConfJ \On;
+        ConfL \On;
+        
+        ! 1. Ir a Home
+        MoveAbsJ Home\NoEOffs, v500, fine, tool0;
+        
+        ! 2. Moverse en el aire directamente sobre el cubo
+        MoveJ pTarget, v500, fine, tool0 \WObj:=wobj0;
+        
+        ConfL \Off;
+        
+        ! Preparamos la pinza
+        SetDO Gripper, 1;
+        
+        ! 3. Bajar recto hasta el cubo
+        pTarget.trans.z := z_agarre;
+        MoveL pTarget, v100, fine, tool0 \WObj:=wobj0;
+        
+        ! Agarrar
+        SetDO Gripper, 0;
+        WaitTime 0.5;
+        
+        ! 4. Subir en línea recta con el cubo
+        pTarget.trans.z := z_segura;
+        MoveL pTarget, v200, fine, tool0 \WObj:=wobj0;
+        
+        ConfL \On;
+        
+        ! --- LOGICA DE CLASIFICACIÓN ---
+        IF clase = 1 THEN
+            ! Si es 1 (Ordenado), va a la Izquierda
+            MoveJ Drop_Izquierda, v400, fine, tool0 \WObj:=wobj0;
+        ELSE
+            ! Si es distinto de 1 (Desordenado), va a la Derecha
+            MoveJ Drop_Derecha, v400, fine, tool0 \WObj:=wobj0;
+        ENDIF
+        
+        ! Soltar pieza
+        SetDO Gripper, 1;
+        WaitTime 0.5;
+        
+        ! 5. Regresar al Home para esperar la siguiente orden
+        MoveAbsJ Home\NoEOffs, v500, fine, tool0;
+    ENDPROC
+
+ENDMODULE
