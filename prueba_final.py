@@ -34,7 +34,7 @@ medidas_reales_mm = {
 }
 
 # --- CONFIGURACIÓN DE CÁMARA ---
-URL_TELEFONO = "http://192.168.1.18:8080/video"
+URL_TELEFONO = "http://192.168.1.19:8080/video"
 cap = cv2.VideoCapture(URL_TELEFONO)
 cv2.namedWindow('Mapeo del Robot', cv2.WINDOW_NORMAL)
 cv2.resizeWindow('Mapeo del Robot', 800, 600)

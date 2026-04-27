@@ -18,7 +18,7 @@ medidas_reales_mm = {
 }
 
 # --- 3. INICIAR CÁMARA Y ARUCO ---
-cap = cv2.VideoCapture("http://192.168.1.20:8080/video")# Cambia a 1 o tu IP si usas el celular
+cap = cv2.VideoCapture("http://192.168.1.19:8080/video")# Cambia a 1 o tu IP si usas el celular
 
 
 diccionario_aruco = aruco.getPredefinedDictionary(aruco.DICT_4X4_50)
